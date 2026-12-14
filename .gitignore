@@ -27,3 +27,6 @@ Thumbs.db
 coverage/
 # Legacy JSON storage
 models/dataStore.js
+
+# Dependency lock backup
+package-lock.backup.json

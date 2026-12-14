@@ -1,9 +1,17 @@
+
 const express = require('express');
 const session = require('express-session');
 const path = require('node:path');
-const crypto = require('node:crypto');
+const helmet = require('helmet');
+const { rateLimit } = require('express-rate-limit');
 
 require('dotenv').config();
+
+// Import database connection
+const pool = require('./config/db');
+
+// Import MySQL session store
+const MySQLStore = require('express-mysql-session')(session);
 
 // Import routes
 const authRoutes = require('./routes/authRoutes');
@@ -13,17 +21,66 @@ const transactionRoutes = require('./routes/transactionRoutes');
 const app = express();
 
 const PORT = process.env.PORT || 3000;
+const isProduction = process.env.NODE_ENV === 'production';
 
+// Validate session secret
 if (!process.env.SESSION_SECRET) {
-    throw new Error('SESSION_SECRET is missing in .env');
+    throw new Error('SESSION_SECRET is missing');
 }
+
+// Trust the hosting platform's reverse proxy
+if (isProduction) {
+    app.set('trust proxy', 1);
+}
+
+// Configure MySQL session storage
+const sessionStore = new MySQLStore({
+    createDatabaseTable: false,
+    clearExpired: true,
+    checkExpirationInterval: 15 * 60 * 1000,
+    expiration: 24 * 60 * 60 * 1000,
+    endConnectionOnClose: false,
+
+    schema: {
+        tableName: 'sessions',
+        columnNames: {
+            session_id: 'session_id',
+            expires: 'expires',
+            data: 'data'
+        }
+    }
+}, pool);
 
 // JSON middleware
 app.use(express.json({ limit: '16kb' }));
+// Rate limiting for authentication
+const authLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: {
+        error: 'Too many attempts. Please try again after 15 minutes.'
+    }
+});
+
+app.use('/api/login', authLimiter);
+app.use('/api/register', authLimiter);
+// Security headers
+app.use(helmet({
+    contentSecurityPolicy: {
+        directives: {
+            "upgrade-insecure-requests": isProduction ? [] : null
+        }
+    },
+    strictTransportSecurity: isProduction
+}));
 
 // Session configuration
 app.use(session({
     secret: process.env.SESSION_SECRET,
+
+    store: sessionStore,
 
     resave: false,
 
@@ -31,7 +88,7 @@ app.use(session({
 
     cookie: {
         httpOnly: true,
-        secure: false,
+        secure: isProduction,
         sameSite: 'lax',
         maxAge: 24 * 60 * 60 * 1000
     }
@@ -55,7 +112,6 @@ app.use('/api', (req, res) => {
 
 // Error handling middleware
 app.use((err, req, res, next) => {
-
     console.error(err);
 
     res.status(err.status || 500).json({
@@ -65,9 +121,18 @@ app.use((err, req, res, next) => {
     });
 });
 
-// Start the server
-app.listen(PORT, () => {
-    console.log(
-        `SpendSmart running at http://localhost:${PORT}`
-    );
-});
+// Start server after session store initialization
+sessionStore.onReady()
+    .then(() => {
+        console.log('MySQL session store connected successfully!');
+
+        app.listen(PORT, () => {
+            console.log(
+                `SpendSmart running at http://localhost:${PORT}`
+            );
+        });
+    })
+    .catch((error) => {
+        console.error('Session store initialization failed:', error);
+        process.exit(1);
+    });
