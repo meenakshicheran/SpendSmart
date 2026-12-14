@@ -1,44 +1,42 @@
 const crypto = require('node:crypto');
-const pool = require('../config/db');
+const pool = require('../config/postgres');
 
 // Validate transaction details
-function validateTransaction(body) {
-
-    const { title, amount, type, category } = body || {};
+function isValidTransaction(data) {
+    const { title, type, category, amount } = data;
 
     return (
         typeof title === 'string' &&
         title.trim().length > 0 &&
-        title.length <= 150 &&
+        title.trim().length <= 150 &&
+
         typeof amount === 'number' &&
         Number.isFinite(amount) &&
         amount >= 0.01 &&
         amount <= 9999999999.99 &&
         Math.abs(amount * 100 - Math.round(amount * 100)) < 0.001 &&
+
         ['Income', 'Expense'].includes(type) &&
+
         typeof category === 'string' &&
         category.trim().length > 0 &&
-        category.length <= 50
+        category.trim().length <= 50
     );
 }
 
-
-// 1. READ - Retrieve transactions
-async function getTransactions(req, res) {
-
+// Get all transactions
+exports.getTransactions = async (req, res) => {
     try {
-
-        const [rows] = await pool.execute(
-            `SELECT id, user_id AS userId,
+        const result = await pool.query(
+            `SELECT id, user_id AS "userId",
                     title, type, category, amount, date
              FROM transactions
-             WHERE user_id = ?
+             WHERE user_id = $1
              ORDER BY date ASC, id ASC`,
             [req.session.user.id]
         );
 
-        // Convert MySQL values to frontend-compatible format
-        const transactions = rows.map(row => ({
+        const transactions = result.rows.map(row => ({
             ...row,
             amount: Number(row.amount),
             date: new Date(row.date).toISOString()
@@ -47,33 +45,29 @@ async function getTransactions(req, res) {
         res.json(transactions);
 
     } catch (error) {
-
-        console.error('Fetch transactions error:', error.code);
+        console.error('Fetch error:', error.code);
 
         res.status(500).json({
-            error: 'Failed to retrieve transactions'
+            error: 'Failed to fetch transactions'
         });
     }
-}
+};
 
-
-// 2. CREATE - Add transaction
-async function addTransaction(req, res) {
-
-    if (!validateTransaction(req.body)) {
-        return res.status(400).json({
-            error: 'Invalid transaction details'
-        });
-    }
-
-    const { title, amount, type, category } = req.body;
-
+// Add transaction
+exports.addTransaction = async (req, res) => {
     try {
+        if (!isValidTransaction(req.body)) {
+            return res.status(400).json({
+                error: 'Invalid transaction details'
+            });
+        }
 
-        await pool.execute(
+        const { title, type, category, amount } = req.body;
+
+        await pool.query(
             `INSERT INTO transactions
              (id, user_id, title, type, category, amount, date)
-             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
             [
                 crypto.randomUUID(),
                 req.session.user.id,
@@ -88,45 +82,44 @@ async function addTransaction(req, res) {
         res.json({ ok: true });
 
     } catch (error) {
-
-        console.error('Add transaction error:', error.code);
+        console.error('Insert error:', error.code);
 
         res.status(500).json({
             error: 'Failed to add transaction'
         });
     }
-}
+};
 
-
-// 3. UPDATE - Edit transaction
-async function updateTransaction(req, res) {
-
-    if (!validateTransaction(req.body)) {
-        return res.status(400).json({
-            error: 'Invalid transaction details'
-        });
-    }
-
-    const { title, amount, type, category } = req.body;
-
+// Update transaction
+exports.updateTransaction = async (req, res) => {
     try {
+        if (!isValidTransaction(req.body)) {
+            return res.status(400).json({
+                error: 'Invalid transaction details'
+            });
+        }
 
-        const [result] = await pool.execute(
+        const { title, type, category, amount } = req.body;
+
+        const result = await pool.query(
             `UPDATE transactions
-             SET title = ?, amount = ?,
-                 type = ?, category = ?
-             WHERE id = ? AND user_id = ?`,
+             SET title = $1,
+                 type = $2,
+                 category = $3,
+                 amount = $4
+             WHERE id = $5
+             AND user_id = $6`,
             [
                 title.trim(),
-                amount.toFixed(2),
                 type,
                 category.trim(),
+                amount.toFixed(2),
                 req.params.id,
                 req.session.user.id
             ]
         );
 
-        if (result.affectedRows === 0) {
+        if (result.rowCount === 0) {
             return res.status(404).json({
                 error: 'Transaction not found'
             });
@@ -135,31 +128,33 @@ async function updateTransaction(req, res) {
         res.json({ ok: true });
 
     } catch (error) {
+        if (error.code === '22P02') {
+            return res.status(400).json({
+                error: 'Invalid transaction ID'
+            });
+        }
 
-        console.error('Update transaction error:', error.code);
+        console.error('Update error:', error.code);
 
         res.status(500).json({
             error: 'Failed to update transaction'
         });
     }
-}
+};
 
-
-// 4. DELETE - Remove transaction
-async function deleteTransaction(req, res) {
-
+// Delete transaction
+exports.deleteTransaction = async (req, res) => {
     try {
-
-        const [result] = await pool.execute(
+        const result = await pool.query(
             `DELETE FROM transactions
-             WHERE id = ? AND user_id = ?`,
+             WHERE id = $1 AND user_id = $2`,
             [
                 req.params.id,
                 req.session.user.id
             ]
         );
 
-        if (result.affectedRows === 0) {
+        if (result.rowCount === 0) {
             return res.status(404).json({
                 error: 'Transaction not found'
             });
@@ -168,20 +163,16 @@ async function deleteTransaction(req, res) {
         res.json({ ok: true });
 
     } catch (error) {
+        if (error.code === '22P02') {
+            return res.status(400).json({
+                error: 'Invalid transaction ID'
+            });
+        }
 
-        console.error('Delete transaction error:', error.code);
+        console.error('Delete error:', error.code);
 
         res.status(500).json({
             error: 'Failed to delete transaction'
         });
     }
-}
-
-
-// Export controller functions
-module.exports = {
-    getTransactions,
-    addTransaction,
-    updateTransaction,
-    deleteTransaction
 };

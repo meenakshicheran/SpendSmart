@@ -1,4 +1,3 @@
-
 const express = require('express');
 const session = require('express-session');
 const path = require('node:path');
@@ -7,65 +6,29 @@ const { rateLimit } = require('express-rate-limit');
 
 require('dotenv').config();
 
-// Import database connection
-const pool = require('./config/db');
+const pool = require('./config/postgres');
+const PostgresRateLimitStore =
+    require('./middleware/postgresRateLimitStore');
+const PgSession = require('connect-pg-simple')(session);
 
-// Import MySQL session store
-const MySQLStore = require('express-mysql-session')(session);
-
-// Import routes
 const authRoutes = require('./routes/authRoutes');
 const transactionRoutes = require('./routes/transactionRoutes');
 
-// Initialize Express
 const app = express();
 
 const PORT = process.env.PORT || 3000;
 const isProduction = process.env.NODE_ENV === 'production';
 
-// Validate session secret
+// Validate environment variables
 if (!process.env.SESSION_SECRET) {
     throw new Error('SESSION_SECRET is missing');
 }
 
-// Trust the hosting platform's reverse proxy
+// Reverse proxy configuration
 if (isProduction) {
     app.set('trust proxy', 1);
 }
 
-// Configure MySQL session storage
-const sessionStore = new MySQLStore({
-    createDatabaseTable: false,
-    clearExpired: true,
-    checkExpirationInterval: 15 * 60 * 1000,
-    expiration: 24 * 60 * 60 * 1000,
-    endConnectionOnClose: false,
-
-    schema: {
-        tableName: 'sessions',
-        columnNames: {
-            session_id: 'session_id',
-            expires: 'expires',
-            data: 'data'
-        }
-    }
-}, pool);
-
-// JSON middleware
-app.use(express.json({ limit: '16kb' }));
-// Rate limiting for authentication
-const authLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    limit: 10,
-    standardHeaders: 'draft-8',
-    legacyHeaders: false,
-    message: {
-        error: 'Too many attempts. Please try again after 15 minutes.'
-    }
-});
-
-app.use('/api/login', authLimiter);
-app.use('/api/register', authLimiter);
 // Security headers
 app.use(helmet({
     contentSecurityPolicy: {
@@ -76,14 +39,41 @@ app.use(helmet({
     strictTransportSecurity: isProduction
 }));
 
-// Session configuration
+// JSON middleware
+app.use(express.json({ limit: '16kb' }));
+
+// Authentication rate limiting
+const authLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
+
+    store: new PostgresRateLimitStore(),
+
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+
+    message: {
+        error: 'Too many attempts. Please try again after 15 minutes.'
+    }
+});
+
+app.use('/api/login', authLimiter);
+app.use('/api/register', authLimiter);
+
+// PostgreSQL session storage
+const sessionStore = new PgSession({
+    pool: pool,
+    schemaName: 'public',
+    tableName: 'sessions',
+    createTableIfMissing: false,
+    pruneSessionInterval: false
+});
+
+// Session middleware
 app.use(session({
-    secret: process.env.SESSION_SECRET,
-
     store: sessionStore,
-
+    secret: process.env.SESSION_SECRET,
     resave: false,
-
     saveUninitialized: false,
 
     cookie: {
@@ -99,11 +89,11 @@ app.use(express.static(
     path.join(__dirname, 'public')
 ));
 
-// Connect API routes
+// API routes
 app.use('/api', authRoutes);
 app.use('/api', transactionRoutes);
 
-// Handle unknown API endpoints
+// Handle unknown API routes
 app.use('/api', (req, res) => {
     res.status(404).json({
         error: 'API endpoint not found'
@@ -112,7 +102,7 @@ app.use('/api', (req, res) => {
 
 // Error handling middleware
 app.use((err, req, res, next) => {
-    console.error(err);
+    console.error(err.code || err.name);
 
     res.status(err.status || 500).json({
         error: err.status === 400
@@ -121,18 +111,27 @@ app.use((err, req, res, next) => {
     });
 });
 
-// Start server after session store initialization
-sessionStore.onReady()
-    .then(() => {
-        console.log('MySQL session store connected successfully!');
+// Start local development server
+if (require.main === module && !process.env.VERCEL) {
+    pool.query('SELECT 1')
+        .then(() => {
+            console.log('PostgreSQL connected successfully!');
 
-        app.listen(PORT, () => {
-            console.log(
-                `SpendSmart running at http://localhost:${PORT}`
+            app.listen(PORT, () => {
+                console.log(
+                    `SpendSmart running at http://localhost:${PORT}`
+                );
+            });
+        })
+        .catch(error => {
+            console.error(
+                'Database connection failed:',
+                error.message
             );
+
+            process.exit(1);
         });
-    })
-    .catch((error) => {
-        console.error('Session store initialization failed:', error);
-        process.exit(1);
-    });
+}
+
+// Export Express application for Vercel
+module.exports = app;
