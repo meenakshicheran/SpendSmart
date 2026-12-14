@@ -1,50 +1,71 @@
 # SpendSmart – Personal Expense Tracker
 
-SpendSmart is a full-stack personal finance management web application that allows users to track their income, expenses and account balance through an interactive dashboard.
+SpendSmart is a full-stack personal finance management application that enables users to track income, manage expenses, categorize transactions and monitor their financial balance through an interactive dashboard.
 
 ## Features
 
-- User registration and login
+- User registration and authentication
 - Secure password hashing using bcrypt
-- Session-based authentication
 - Add, edit and delete transactions
-- Income and expense tracking
+- Income and expense categorization
 - Automatic balance calculation
-- Category-wise expense visualization
-- MySQL database integration
+- Interactive financial dashboard
 - User-specific transaction management
-- Responsive web interface
-- MVC-based backend architecture
+- Cloud-based PostgreSQL database
+- Persistent session management
+- Database-backed authentication rate limiting
+- Automated CI checks using GitHub Actions
 
 ## Technology Stack
 
-| Layer | Technology |
+| Component | Technology |
 |---|---|
 | Frontend | HTML, CSS, JavaScript |
 | Backend | Node.js, Express.js |
-| Database | MySQL |
-| Database Driver | MySQL2 |
-| Authentication | Express Session, bcryptjs |
-| Configuration | dotenv |
+| Database | PostgreSQL |
+| Cloud Database | Supabase |
+| Authentication | bcryptjs, express-session |
+| Session Storage | connect-pg-simple |
+| Security | Helmet, SSL/TLS, Rate Limiting |
 | Version Control | Git, GitHub |
+| Continuous Integration | GitHub Actions |
+| Deployment Target | Vercel |
 
 ## System Architecture
 
-Browser → Frontend → REST API → Express Routes → Controllers → MySQL Database
-
-The application follows the Model-View-Controller (MVC) architectural pattern, separating the user interface, application logic and database operations.
+```text
+User Browser
+     |
+HTML / CSS / JavaScript
+     |
+Express.js REST API
+     |
+Authentication Middleware
+     |
+MVC Controllers
+     |
+PostgreSQL Connection Pool
+     |
+Supabase Cloud Database
+```
 
 ## Project Structure
 
 ```text
 SpendSmart/
+├── .github/
+│   └── workflows/
+│       └── ci.yml
+├── certs/
+│   └── supabase-ca.crt
 ├── config/
-│   └── db.js
+│   └── postgres.js
 ├── controllers/
 │   ├── authController.js
 │   └── transactionController.js
 ├── middleware/
-│   └── authMiddleware.js
+│   ├── authMiddleware.js
+│   └── postgresRateLimitStore.js
 ├── routes/
 │   ├── authRoutes.js
 │   └── transactionRoutes.js
@@ -54,54 +75,22 @@ SpendSmart/
 │   └── script.js
 ├── .env.example
 ├── .gitignore
+├── package.json
+├── package-lock.json
 ├── schema.sql
 ├── server.js
-├── package.json
+├── test-postgres.js
 └── README.md
 ```
 
-## Installation and Setup
+## Database Design
 
-### Prerequisites
-
-- Node.js
-- npm
-- MySQL Server
-- Git
-
-### Install Dependencies
-
-```bash
-npm ci
-```
-
-### Database Setup
-
-Execute the SQL commands in `schema.sql` using a MySQL administrator account.
-
-Create a dedicated MySQL application user and grant SELECT, INSERT, UPDATE and DELETE permissions on the spendsmart database.
-
-### Environment Configuration
-
-Create a `.env` file using `.env.example` as a reference.
-
-Configure your MySQL credentials and generate a secure session secret using:
-
-```bash
-node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-```
-
-Never commit the actual `.env` file.
-
-### Run the Application
-
-```bash
-node server.js
-```
-
-Open the application in your browser:
-
-http://localhost:3000
+| Table | Purpose |
+|---|---|
+| users | Stores user information and hashed passwords |
+| transactions | Stores income and expense records |
+| sessions | Stores persistent authentication sessions |
+| rate_limits | Stores shared request rate limits |
 
 ## REST API Endpoints
 
@@ -110,51 +99,106 @@ http://localhost:3000
 | POST | /api/register | Register a new user |
 | POST | /api/login | Authenticate a user |
 | GET | /api/user | Retrieve authenticated user |
-| POST | /api/logout | Log out |
-| GET | /api/transactions | Retrieve user transactions |
-| POST | /api/transactions | Add a transaction |
-| PUT | /api/transactions/:id | Update a transaction |
-| DELETE | /api/transactions/:id | Delete a transaction |
+| POST | /api/logout | Logout user |
+| GET | /api/transactions | Retrieve transactions |
+| POST | /api/transactions | Add transaction |
+| PUT | /api/transactions/:id | Update transaction |
+| DELETE | /api/transactions/:id | Delete transaction |
 
-## Security Features
+## Local Installation
+
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/meenakshicheran/SpendSmart.git
+cd SpendSmart
+```
+
+### 2. Install dependencies
+
+```bash
+npm ci
+```
+
+### 3. Configure the database
+
+Create a Supabase PostgreSQL database and execute the provided `schema.sql` file.
+
+Configure a restricted application database role, appropriate RLS policies and scheduled cleanup jobs for expired sessions and rate limits.
+
+### 4. Configure environment variables
+
+Create a `.env` file using `.env.example` as a reference.
+
+```env
+PGHOST=your_supabase_pooler_host
+PGPORT=6543
+PGUSER=your_database_user
+PGPASSWORD=your_database_password
+PGDATABASE=postgres
+PORT=3000
+NODE_ENV=development
+SESSION_SECRET=your_session_secret
+```
+
+Ensure the configured CA certificate is available in the `certs` directory.
+
+### 5. Test the database connection
+
+```bash
+npm run test:db
+```
+
+### 6. Start the application
+
+```bash
+npm start
+```
+
+Open http://localhost:3000 in your browser.
+
+## Security Implementation
 
 - Password hashing using bcrypt
-- Session-based authentication
-- HTTP-only cookies
-- SameSite cookie protection
 - Parameterized SQL queries
-- Input validation
-- User-level authorization
-- Environment-based credential management
+- Restricted database credentials
+- Row Level Security configuration
+- SSL/TLS certificate verification
+- HTTP-only session cookies
+- Secure cookies in production
+- Database-backed rate limiting
+- User-specific transaction authorization
+- Environment-based secret management
+- Scheduled cleanup of expired sessions and rate limits
 
-## Database Design
+## CI/CD
 
-The database consists of two primary tables:
+GitHub Actions performs automated dependency installation and JavaScript syntax checks.
 
-- Users: Stores user account information.
-- Transactions: Stores income and expense records associated with individual users.
+Vercel deployment and continuous deployment configuration are currently in progress.
 
-The tables follow a one-to-many relationship.
+## Database Migration
+
+The application was initially developed using JSON storage, subsequently migrated to MySQL, and later migrated to cloud-hosted PostgreSQL using Supabase.
 
 ## Future Enhancements
 
-- Budget planning and spending alerts
-- Monthly financial reports
-- CSV and PDF export
-- AI-powered spending insights
-- Persistent session storage
-- HTTPS production configuration
-- CI/CD using GitHub Actions
-- Cloud deployment
+- Monthly budget planning
+- Financial reports
+- CSV and PDF exports
+- Recurring transaction management
+- Advanced financial analytics
+- Automated integration testing
 
 ## Author
 
-Meenakshi Cheran
+**Meenakshi Cheran**
 
 Information Technology
-
 St. Joseph's College of Engineering
+
+GitHub: https://github.com/meenakshicheran
 
 ## Project Status
 
-Full-stack development and local MySQL integration completed. Production configuration and cloud deployment are in progress.
+Local development and cloud database integration completed. Production deployment in progress.

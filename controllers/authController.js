@@ -1,57 +1,49 @@
 const bcrypt = require('bcryptjs');
 const crypto = require('node:crypto');
-const pool = require('../config/db');
+const pool = require('../config/postgres');
 
-// 1. User Registration
-async function register(req, res) {
-
-    const { name, email, password } = req.body || {};
-
-    // Validate user input
-    if (
-        typeof name !== 'string' ||
-        !name.trim() ||
-        name.length > 100 ||
-        typeof email !== 'string' ||
-        !/^\S+@\S+\.\S+$/.test(email) ||
-        email.length > 255 ||
-        typeof password !== 'string' ||
-        password.length < 8 ||
-        Buffer.byteLength(password) > 72
-    ) {
-        return res.status(400).json({
-            error: 'Enter a valid name, email and password'
-        });
-    }
-
+// Register user
+exports.register = async (req, res) => {
     try {
+        const { name, email, password } = req.body;
+
+        if (
+            typeof name !== 'string' ||
+            !name.trim() ||
+            name.trim().length > 100 ||
+            typeof email !== 'string' ||
+            email.length > 255 ||
+            !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ||
+            typeof password !== 'string' ||
+            password.length < 8 ||
+            Buffer.byteLength(password, 'utf8') > 72
+        ) {
+            return res.status(400).json({
+                error: 'Invalid registration details'
+            });
+        }
 
         const normalizedEmail = email.trim().toLowerCase();
 
-        // Check duplicate email
-        const [existingUsers] = await pool.execute(
-            'SELECT id FROM users WHERE email = ?',
+        const existing = await pool.query(
+            'SELECT id FROM users WHERE email = $1',
             [normalizedEmail]
         );
 
-        if (existingUsers.length > 0) {
+        if (existing.rows.length > 0) {
             return res.status(409).json({
                 error: 'Email already registered'
             });
         }
 
-        // Generate user ID and hash password
-        const id = crypto.randomUUID();
-
         const passwordHash = await bcrypt.hash(password, 10);
 
-        // Insert user into MySQL
-        await pool.execute(
+        await pool.query(
             `INSERT INTO users
-            (id, name, email, password_hash)
-            VALUES (?, ?, ?, ?)`,
+             (id, name, email, password_hash)
+             VALUES ($1, $2, $3, $4)`,
             [
-                id,
+                crypto.randomUUID(),
                 name.trim(),
                 normalizedEmail,
                 passwordHash
@@ -61,8 +53,7 @@ async function register(req, res) {
         res.json({ ok: true });
 
     } catch (error) {
-
-        if (error.code === 'ER_DUP_ENTRY') {
+        if (error.code === '23505') {
             return res.status(409).json({
                 error: 'Email already registered'
             });
@@ -74,55 +65,44 @@ async function register(req, res) {
             error: 'Registration failed'
         });
     }
-}
+};
 
-
-// 2. User Login
-async function login(req, res) {
-
-    const { email, password } = req.body || {};
-
-    if (
-        typeof email !== 'string' ||
-        typeof password !== 'string' ||
-        Buffer.byteLength(password) > 72
-    ) {
-        return res.status(401).json({
-            error: 'Invalid email or password'
-        });
-    }
-
+// Login user
+exports.login = async (req, res) => {
     try {
+        const { email, password } = req.body;
 
-        // Retrieve user from MySQL
-        const [users] = await pool.execute(
+        if (
+            typeof email !== 'string' ||
+            typeof password !== 'string' ||
+            Buffer.byteLength(password, 'utf8') > 72
+        ) {
+            return res.status(400).json({
+                error: 'Invalid login details'
+            });
+        }
+
+        const result = await pool.query(
             `SELECT id, name, email, password_hash
-             FROM users
-             WHERE email = ?`,
+             FROM users WHERE email = $1`,
             [email.trim().toLowerCase()]
         );
 
-        const user = users[0];
+        const user = result.rows[0];
 
-        // Verify credentials
         if (
             !user ||
-            !(await bcrypt.compare(
-                password,
-                user.password_hash
-            ))
+            !(await bcrypt.compare(password, user.password_hash))
         ) {
             return res.status(401).json({
                 error: 'Invalid email or password'
             });
         }
 
-        // Create a fresh login session
-        req.session.regenerate(err => {
-
-            if (err) {
+        req.session.regenerate((error) => {
+            if (error) {
                 return res.status(500).json({
-                    error: 'Session error'
+                    error: 'Session creation failed'
                 });
             }
 
@@ -131,49 +111,41 @@ async function login(req, res) {
                 name: user.name
             };
 
-            res.json(req.session.user);
+            req.session.save((error) => {
+                if (error) {
+                    return res.status(500).json({
+                        error: 'Session saving failed'
+                    });
+                }
+
+                res.json(req.session.user);
+            });
         });
 
     } catch (error) {
-
         console.error('Login error:', error.code);
 
         res.status(500).json({
             error: 'Login failed'
         });
     }
-}
+};
 
-
-// 3. Retrieve Logged-in User
-function getUser(req, res) {
-
+// Get logged-in user
+exports.getUser = (req, res) => {
     res.json(req.session.user);
-}
+};
 
-
-// 4. User Logout
-function logout(req, res) {
-
-    req.session.destroy(err => {
-
-        if (err) {
+// Logout user
+exports.logout = (req, res) => {
+    req.session.destroy((error) => {
+        if (error) {
             return res.status(500).json({
                 error: 'Logout failed'
             });
         }
 
         res.clearCookie('connect.sid');
-
         res.json({ ok: true });
     });
-}
-
-
-// Export all controller functions
-module.exports = {
-    register,
-    login,
-    getUser,
-    logout
 };
