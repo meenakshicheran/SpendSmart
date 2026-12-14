@@ -1,0 +1,29 @@
+# Node.js dependencies
+node_modules/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Local user data
+data.json
+data.json.tmp
+data.backup.json
+
+# Source code backups
+*.backup.js
+server.pre-mvc.js
+
+# Logs
+*.log
+logs/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Test coverage
+coverage/
+# Legacy JSON storage
+models/dataStore.js
